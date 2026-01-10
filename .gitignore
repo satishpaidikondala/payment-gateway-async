@@ -1,0 +1,26 @@
+# Dependency directories
+node_modules/
+npm-debug.log
+yarn-error.log
+package-lock.json
+target/
+
+# Environment variables
+.env
+.env.local
+.env.test
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.iml
+.DS_Store
+
+# Build output
+dist/
+build/
+out/
+*.class
+*.log
+*.jar
