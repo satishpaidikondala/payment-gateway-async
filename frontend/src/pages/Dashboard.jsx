@@ -30,7 +30,7 @@ export default function Dashboard() {
       <header>
         <h1>Payment Gateway Dashboard</h1>
         <nav>
-           <Link to="/">Overview</Link> | <Link to="/transactions">Transactions</Link>
+           <Link to="/">Overview</Link> | <Link to="/transactions">Transactions</Link> | <Link to="/webhooks">Webhooks</Link> | <Link to="/docs">Docs</Link>
         </nav>
         <button onClick={() => {
             localStorage.clear();

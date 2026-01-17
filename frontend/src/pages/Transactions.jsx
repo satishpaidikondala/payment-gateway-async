@@ -35,7 +35,7 @@ export default function Transactions() {
       <header>
         <h1>Transactions</h1>
         <nav>
-           <Link to="/">Overview</Link> | <Link to="/transactions">Transactions</Link>
+           <Link to="/">Overview</Link> | <Link to="/transactions">Transactions</Link> | <Link to="/webhooks">Webhooks</Link> | <Link to="/docs">Docs</Link>
         </nav>
       </header>
       
