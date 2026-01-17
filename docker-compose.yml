@@ -5,9 +5,9 @@ services:
     image: postgres:15-alpine
     container_name: pg_gateway
     environment:
-      POSTGRES_DB: payment_gateway
       POSTGRES_USER: gateway_user
       POSTGRES_PASSWORD: gateway_pass
+      POSTGRES_DB: payment_gateway
     ports:
       - "5432:5432"
     healthcheck:
@@ -15,18 +15,64 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis_gateway
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   api:
     build:
       context: ./backend
+      dockerfile: Dockerfile
     container_name: gateway_api
     ports:
-      - "8000:8000"
+      - "8000:8080"
     environment:
-      DATABASE_URL: jdbc:postgresql://postgres:5432/payment_gateway?user=gateway_user&password=gateway_pass
-      SERVER_PORT: 8000
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_gateway
+      SPRING_DATASOURCE_USERNAME: gateway_user
+      SPRING_DATASOURCE_PASSWORD: gateway_pass
+      REDIS_URL: redis://redis:6379
+      TEST_MODE: "true"
+      APP_TYPE: "api"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    container_name: gateway_worker
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_gateway
+      SPRING_DATASOURCE_USERNAME: gateway_user
+      SPRING_DATASOURCE_PASSWORD: gateway_pass
+      REDIS_URL: redis://redis:6379
+      TEST_MODE: "true"
+      WEBHOOK_RETRY_INTERVALS_TEST: "true"
+      APP_TYPE: "worker"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
         condition: service_healthy
 
   dashboard:
@@ -35,6 +81,8 @@ services:
     container_name: gateway_dashboard
     ports:
       - "3000:80"
+    environment:
+      API_URL: http://localhost:8000
     depends_on:
       - api
 
@@ -44,5 +92,10 @@ services:
     container_name: gateway_checkout
     ports:
       - "3001:80"
+    environment:
+      API_URL: http://localhost:8000
     depends_on:
       - api
+
+volumes:
+  postgres_data:

@@ -1,0 +1,9 @@
+setup:
+  - docker-compose build
+start:
+  - docker-compose up -d
+verify:
+  - timeout 60s bash -c 'until curl -s http://localhost:8000/api/v1/test/jobs/status; do sleep 5; done'
+  - curl -f http://localhost:8000/api/v1/test/jobs/status
+shutdown:
+  - docker-compose down -v

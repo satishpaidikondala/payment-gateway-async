@@ -1,87 +1,99 @@
-# Payment Gateway Simulation
+# Production-Ready Payment Gateway (Async + Webhooks)
 
-A production-ready simulaton of a payment gateway featuring a Java Spring Boot API, React Dashboard, Hosted Checkout Page, and PostgreSQL database.
+This project implements a scalable, asynchronous payment gateway system designed for high throughput and reliability. It features a microservices-based architecture handling payment processing, refunds, and webhook delivery using Redis job queues.
 
-## 🚀 Quick Start
+## 🚀 Features
 
-1.  **Start Services**:
+*   **Asynchronous Processing**: Payments and refunds are offloaded to Redis queues and processed by dedicated workers.
+*   **Robust Webhooks**: Reliable delivery with exponential backoff retries (up to 2 hours) and HMAC-SHA256 signature verification.
+*   **Idempotency**: Prevents duplicate processing using `Idempotency-Key` headers (cached for 24 hours).
+*   **Embeddable SDK**: A lightweight, iframe-based JavaScript SDK for secure payment integration.
+*   **Merchant Dashboard**: React-based UI for transaction monitoring, webhook configuration, and documentation.
+*   **Refund Management**: Full refund lifecycle management with amount validation and status tracking.
+
+## 🛠 Tech Stack
+
+*   **Backend**: Java (Spring Boot), Maven
+*   **Database**: PostgreSQL 15
+*   **Queue/Cache**: Redis 7
+*   **Frontend**: React, Vite
+*   **SDK Host**: Nginx (Webpack bundle)
+*   **Infrastructure**: Docker, Docker Compose
+
+## ⚡ Quick Start
+
+### Prerequisites
+*   Docker & Docker Compose
+
+### Running the Application
+
+1.  **Start all services**:
     ```bash
     docker-compose up -d --build
     ```
-    *Wait ~30 seconds for all services to initialize.*
+    *Note: The first build validates, tests, and packages the Maven project. It takes a few minutes.*
 
-2.  **Access Applications**:
-    *   **Dashboard**: [http://localhost:3000](http://localhost:3000)
-        *   *Login*: `test@example.com` / `(any password)`
-    *   **API**: [http://localhost:8000](http://localhost:8000)
-    *   **Checkout Mock**: [http://localhost:3001](http://localhost:3001)
+2.  **Verify Services**:
+    Once started, the following services will be available:
+    *   **API Service**: [http://localhost:8000](http://localhost:8000)
+    *   **Merchant Dashboard**: [http://localhost:3000](http://localhost:3000)
+    *   **Checkout / SDK**: [http://localhost:3001](http://localhost:3001)
 
-## 🛠 Project Structure
-
-*   **backend/**: Spring Boot REST API (Port 8000). Handles orders, payments, and business logic.
-*   **frontend/**: React Dashboard (Port 3000). for merchants to view analytics and transactions.
-*   **checkout-page/**: Hosted payment page (Port 3001). logic for collecting payment details.
-*   **docker-compose.yml**: Orchestrates the 3 microservices + PostgreSQL database.
-
-## 🧪 Testing & Verification
-
-### 1. Manual Testing Flow
-1.  **Login** to the [Dashboard](http://localhost:3000).
-2.  Copy your **API Key** and **Secret** from the home screen.
-3.  **Create an Order** (Choose your terminal):
-
-    **Bash (Mac/Linux/Git Bash):**
+3.  **Check System Status**:
     ```bash
-    curl -X POST http://localhost:8000/api/v1/orders \
-      -H "Content-Type: application/json" \
-      -H "X-Api-Key: key_test_abc123" \
-      -H "X-Api-Secret: secret_test_xyz789" \
-      -d '{"amount": 50000, "currency": "INR", "receipt": "test_1"}'
+    curl http://localhost:8000/api/v1/test/jobs/status
     ```
+    Should return JSON with queue stats (e.g., `{"pending": 0, "worker_status": "running"}`).
 
-    **PowerShell (Windows):**
-    ```powershell
-    Invoke-RestMethod -Uri "http://localhost:8000/api/v1/orders" `
-      -Method Post `
-      -Headers @{ "X-Api-Key" = "key_test_abc123"; "X-Api-Secret" = "secret_test_xyz789"; "Content-Type" = "application/json" } `
-      -Body '{"amount": 50000, "currency": "INR", "receipt": "test_1"}'
-    ```
+## 🧪 Testing
 
-4.  **Complete the Payment**:
-    *   **Option A (Checkout UI)**:
-        *   Copy the `id` from the previous step (e.g., `order_123`).
-        *   Go to: `http://localhost:3001/checkout?order_id=<YOUR_ORDER_ID>`
-        *   Pay using UPI (`test@bank`) or Card (`Test Visa: 4111 1111 1111 1111`).
-    *   **Option B (API - Card Payment)**:
-        ```powershell
-        # Replace <ORDER_ID> below
-        Invoke-RestMethod -Uri "http://localhost:8000/api/v1/payments" `
-          -Method Post `
-          -Headers @{ "X-Api-Key" = "key_test_abc123"; "X-Api-Secret" = "secret_test_xyz789"; "Content-Type" = "application/json" } `
-          -Body '{"order_id": "<ORDER_ID>", "method": "card", "card": {"number": "4111111111111111", "expiry_month": "12", "expiry_year": "2030", "cvv": "123", "holder_name": "Test User"}}'
-        ```
+### 1. Dashboard Login
+*   **URL**: [http://localhost:3000](http://localhost:3000)
+*   **Email**: `test@example.com`
+*   **Password**: `password` (or any non-empty string)
+*   *This logs you in as the pre-configured Test Merchant.*
 
-## ❓ Troubleshooting & FAQ
+### 2. Processing a Payment (via SDK)
+Use the **Checkout Page** service manually or integrate the SDK:
+1.  Open `http://localhost:3001/test.html` (if available) or use the Dashboard's **Docs** page.
+2.  Initialize the SDK with the Test Merchant's API Key (`key_test_abc123`).
 
-**Q: Transactions are not showing in the Dashboard?**
-*   **Fix**: Try opening the Dashboard in an **Incognito Window** or clear your browser cache.
-*   **Reason**: Stale `localStorage` data can prevent new data from loading.
+### 3. API & Webhooks
+*   **Create Payment**: `POST /api/v1/payments`
+*   **Webhooks**: Check the **Webhooks** tab in the Dashboard to see delivered events (`payment.success`, `refund.processed`).
 
-**Q: How do I clear all data and start fresh?**
-*   Run the following command in your terminal:
-    ```bash
-    docker-compose down -v
-    docker-compose up -d --build
-    ```
-    *(The `-v` flag deletes the database volume, removing all orders/payments)*.
+## 📚 Documentation
 
-## 📚 API Reference
+Comprehensive developer documentation is built directly into the **Merchant Dashboard**. 
+Once logged in, navigate to the **Docs** tab to verify:
+*   API Usage (with `curl` examples)
+*   SDK Integration Guides
+*   Webhook Signature Verification (Node.js examples)
+*   Idempotency implementation details
 
-**Base URL**: `http://localhost:8000`
+## 📂 Project Structure
 
-| Method | Endpoint | Description | Auth Required |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Check system status | No |
-| `POST` | `/api/v1/orders` | Create a new payment order | Yes |
-| `POST` | `/api/v1/payments` | Process a payment | Yes |
-| `GET` | `/api/v1/analytics` | Fetch merchant analytics | Yes |
+*   `backend/`: Spring Boot application (API + Worker).
+    *   `src/main/java/com/gateway/workers`: dedicated consumers for `queue:payment`, `queue:refund`, `queue:webhook`.
+*   `frontend/`: React Dashboard for merchants.
+*   `checkout-page/`: Serves the embeddable `checkout.js` SDK.
+*   `docker-compose.yml`:Service orchestration (Redis, Postgres, API, Worker, Client).
+
+## 🔧 Environment Variables
+
+Configuration is managed via `docker-compose.yml`:
+*   `REDIS_URL`: Redis connection string.
+*   `TEST_MODE`: `true` enables mocked delays and deterministic outcomes.
+*   `WEBHOOK_RETRY_INTERVALS_TEST`: Accelerates retry logic for testing purposes.
+
+## 📝 API Reference
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/v1/payments` | Initiate async payment |
+| `GET` | `/api/v1/payments/{id}` | Check payment status |
+| `POST` | `/api/v1/payments/{id}/capture` | Capture authorized payment |
+| `POST` | `/api/v1/payments/{id}/refunds` | Initiate refund |
+| `GET` | `/api/v1/webhooks` | List webhook logs |
+| `POST` | `/api/v1/webhooks/{id}/retry` | Manually retry webhook |
+| `GET` | `/api/v1/test/jobs/status` | Monitor queue metrics |
