@@ -26,30 +26,50 @@ public class PaymentController {
     @Autowired
     private ValidationService validationService;
 
+    @Autowired
+    private com.gateway.repositories.IdempotencyKeyRepository idempotencyKeyRepository;
+
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
     @PostMapping
     public ResponseEntity<?> createPayment(
             HttpServletRequest httpRequest,
             @RequestBody Dtos.PaymentRequest request) {
         
-        // Note: For public checkout, we might look for 'merchant' attribute. 
-        // IF missing (public call), we must validate order exists and use its merchant.
-        
         Merchant merchant = (Merchant) httpRequest.getAttribute("merchant");
-        // Logic to support public payments from checkout page
-        // The requirements say "Checkout Page needs to make unauthenticated API calls"
-        // So we should handle the case where merchant is null but order_id is valid.
+        String idempotencyKey = httpRequest.getHeader("Idempotency-Key");
+
+        // Idempotency Check
+        if (idempotencyKey != null && merchant != null) {
+            com.gateway.models.IdempotencyKeyId keyId = new com.gateway.models.IdempotencyKeyId(idempotencyKey, merchant.getId());
+            com.gateway.models.IdempotencyKey keyRecord = idempotencyKeyRepository.findById(keyId).orElse(null);
+            
+            if (keyRecord != null) {
+                if (keyRecord.getExpiresAt().isAfter(java.time.LocalDateTime.now())) {
+                    try {
+                        Dtos.PaymentResponse cachedResponse = objectMapper.readValue(keyRecord.getResponse(), Dtos.PaymentResponse.class);
+                        return new ResponseEntity<>(cachedResponse, HttpStatus.CREATED);
+                    } catch (Exception e) {
+                        // Failed to parse cached response, ignoring logic to allow new processing
+                    }
+                } else {
+                    idempotencyKeyRepository.delete(keyRecord);
+                }
+            }
+        }
+
+        Merchant finalMerchant = merchant;
 
         Order order = orderService.getOrder(request.getOrderId());
         if (order == null) {
             return error(HttpStatus.NOT_FOUND, "NOT_FOUND_ERROR", "Order not found");
         }
 
-        // If authenticated, check ownership
         if (merchant != null && !order.getMerchantId().equals(merchant.getId())) {
              return error(HttpStatus.NOT_FOUND, "NOT_FOUND_ERROR", "Order not found");
         }
 
-        // Validate Method Fields
         if ("upi".equals(request.getMethod())) {
             if (!validationService.validateVPA(request.getVpa())) {
                 return error(HttpStatus.BAD_REQUEST, "INVALID_VPA", "Invalid VPA format");
@@ -69,21 +89,30 @@ public class PaymentController {
         }
 
         try {
-            // Process payment (simulated)
             Dtos.PaymentResponse paymentResponse = paymentService.processPayment(order, request);
             
+            // Save Idempotency Key
+            if (idempotencyKey != null && finalMerchant != null) {
+                try {
+                    com.gateway.models.IdempotencyKey newKey = new com.gateway.models.IdempotencyKey();
+                    newKey.setKey(idempotencyKey);
+                    newKey.setMerchantId(finalMerchant.getId());
+                    newKey.setResponse(objectMapper.writeValueAsString(paymentResponse));
+                    newKey.setExpiresAt(java.time.LocalDateTime.now().plusHours(24));
+                    idempotencyKeyRepository.save(newKey);
+                } catch (Exception e) {
+                    System.err.println("Failed to save idempotency key: " + e.getMessage());
+                }
+            }
+
             return new ResponseEntity<>(paymentResponse, HttpStatus.CREATED);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<?> getPayment(@PathVariable String id) {
-        // Allowing public access for polling from checkout page?
-        // Requirement: "Poll /api/v1/payments/{payment_id} ... Checkout Page API Authentication: Public Endpoints"
-        
         Payment payment = paymentService.getPayment(id);
         if (payment == null) {
              return error(HttpStatus.NOT_FOUND, "NOT_FOUND_ERROR", "Payment not found");
@@ -106,7 +135,27 @@ public class PaymentController {
          return ResponseEntity.ok(responseList);
     }
     
-    // mapToResponse removed in favor of Dtos.toPaymentResponse
+    @PostMapping("/{paymentId}/capture")
+    public ResponseEntity<?> capturePayment(
+            HttpServletRequest httpRequest,
+            @PathVariable String paymentId,
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+            
+        Merchant merchant = (Merchant) httpRequest.getAttribute("merchant");
+        if (merchant == null) return error(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_ERROR", "Authentication required");
+        
+        Payment payment = paymentService.getPayment(paymentId);
+         if (payment == null || !payment.getMerchantId().equals(merchant.getId())) {
+             return error(HttpStatus.NOT_FOUND, "NOT_FOUND_ERROR", "Payment not found");
+         }
+         
+         if (!"success".equals(payment.getStatus())) {
+             return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST_ERROR", "Payment not in capturable state");
+         }
+         
+         payment = paymentService.capturePayment(paymentId);
+         return ResponseEntity.ok(Dtos.toPaymentResponse(payment));
+    }
 
     private ResponseEntity<Dtos.ErrorResponse> error(HttpStatus status, String code, String desc) {
         return ResponseEntity.status(status).body(

@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS merchants (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+ALTER TABLE merchants ADD COLUMN IF NOT EXISTS webhook_secret VARCHAR(64);
+
 CREATE TABLE IF NOT EXISTS orders (
     id VARCHAR(64) PRIMARY KEY,
     merchant_id UUID NOT NULL REFERENCES merchants(id),
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS payments (
     amount INTEGER NOT NULL,
     currency VARCHAR(3) DEFAULT 'INR',
     method VARCHAR(20) NOT NULL,
-    status VARCHAR(20) DEFAULT 'created', -- Requirement says defaults to created but set to processing immediately
+    status VARCHAR(20) DEFAULT 'created', 
     vpa VARCHAR(255),
     card_network VARCHAR(20),
     card_last4 VARCHAR(4),
@@ -41,6 +43,44 @@ CREATE TABLE IF NOT EXISTS payments (
     error_description TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS captured BOOLEAN DEFAULT FALSE;
+
+-- New Tables for Deliverable 2
+
+CREATE TABLE IF NOT EXISTS refunds (
+    id VARCHAR(64) PRIMARY KEY,
+    payment_id VARCHAR(64) NOT NULL REFERENCES payments(id),
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    amount INTEGER NOT NULL,
+    reason TEXT,
+    status VARCHAR(20) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    processed_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS webhook_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    event VARCHAR(50) NOT NULL,
+    payload TEXT NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending',
+    attempts INTEGER DEFAULT 0,
+    last_attempt_at TIMESTAMP,
+    next_retry_at TIMESTAMP,
+    response_code INTEGER,
+    response_body TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    "key" VARCHAR(255) NOT NULL,
+    merchant_id UUID NOT NULL REFERENCES merchants(id),
+    response TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    PRIMARY KEY ("key", merchant_id)
 );
 
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
@@ -64,17 +104,27 @@ CREATE INDEX IF NOT EXISTS idx_webhook_payment_id ON webhook_deliveries(payment_
 CREATE INDEX IF NOT EXISTS idx_webhook_status ON webhook_deliveries(status);
 CREATE INDEX IF NOT EXISTS idx_webhook_next_attempt ON webhook_deliveries(next_attempt);
 
+-- New Indexes
+CREATE INDEX IF NOT EXISTS idx_refunds_payment_id ON refunds(payment_id);
+CREATE INDEX IF NOT EXISTS idx_webhook_logs_merchant_id ON webhook_logs(merchant_id);
+CREATE INDEX IF NOT EXISTS idx_webhook_logs_status ON webhook_logs(status);
+CREATE INDEX IF NOT EXISTS idx_webhook_logs_next_retry_at ON webhook_logs(next_retry_at);
+
 -- Seeding Test Merchant
-INSERT INTO merchants (id, name, email, api_key, api_secret, created_at, updated_at)
+INSERT INTO merchants (id, name, email, api_key, api_secret, webhook_secret, created_at, updated_at)
 VALUES (
     '550e8400-e29b-41d4-a716-446655440000',
     'Test Merchant',
     'test@example.com',
     'key_test_abc123',
     'secret_test_xyz789',
+    'whsec_test_abc123',
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
-) ON CONFLICT (email) DO NOTHING;
+) ON CONFLICT (email) DO UPDATE SET webhook_secret = 'whsec_test_abc123';
+
+-- Update existing if already inserted
+UPDATE merchants SET webhook_secret = 'whsec_test_abc123' WHERE email = 'test@example.com' AND webhook_secret IS NULL;
 
 -- Seed Data (Update existing test merchant if needed, or user can update via API)
 UPDATE merchants SET webhook_url = 'http://host.docker.internal:8000/api/v1/test/webhook-receiver' WHERE email = 'test@example.com';

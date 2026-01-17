@@ -25,27 +25,12 @@ public class PaymentService {
     private ValidationService validationService;
 
     @Autowired
-    private WebhookService webhookService;
-
-    @Value("${TEST_MODE:false}")
-    private boolean testMode;
-
-    @Value("${TEST_PAYMENT_SUCCESS:true}")
-    private boolean testPaymentSuccess;
-
-    @Value("${TEST_PROCESSING_DELAY:1000}")
-    private long testProcessingDelay;
-
-    @Value("${UPI_SUCCESS_RATE:0.90}")
-    private double upiSuccessRate;
-
-    @Value("${CARD_SUCCESS_RATE:0.95}")
-    private double cardSuccessRate;
+    private JobQueueService jobQueueService;
 
     private static final String CHARACTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    public Dtos.PaymentResponse processPayment(Order order, Dtos.PaymentRequest request) throws InterruptedException {
+    public Dtos.PaymentResponse processPayment(Order order, Dtos.PaymentRequest request) {
         // Create initial payment record
         Payment payment = new Payment();
         payment.setId(generatePaymentId());
@@ -54,7 +39,7 @@ public class PaymentService {
         payment.setAmount(order.getAmount());
         payment.setCurrency(order.getCurrency());
         payment.setMethod(request.getMethod());
-        payment.setStatus("processing"); // Immediate processing status
+        payment.setStatus("pending"); // Async processing status
 
         if ("upi".equals(request.getMethod())) {
             payment.setVpa(request.getVpa());
@@ -66,33 +51,12 @@ public class PaymentService {
 
         payment = paymentRepository.save(payment);
 
-        // Simulation Delay
-        simulateProcessing();
-
-        // Determine Outcome
-        boolean success = determineSuccess(request.getMethod());
-        
-        if (success) {
-            payment.setStatus("success");
-            // Also update order status? Requirement doesn't explicitly say so but it's good practice.
-        } else {
-            payment.setStatus("failed");
-            payment.setErrorCode("PAYMENT_FAILED");
-            payment.setErrorDescription("The payment could not be processed.");
-        }
-
-        payment = paymentRepository.save(payment);
-        
-        // Trigger Webhook
-        try {
-             webhookService.triggerWebhook(payment);
-        } catch (Exception e) {
-            System.err.println("Webhook trigger failed: " + e.getMessage());
-        }
+        // Enqueue Job
+        jobQueueService.enqueuePayment(payment.getId());
 
         return Dtos.toPaymentResponse(payment);
     }
-    
+
     public Payment getPayment(String id) {
         return paymentRepository.findById(id).orElse(null);
     }
@@ -101,27 +65,13 @@ public class PaymentService {
         return paymentRepository.findByMerchantId(merchantId);
     }
 
-    private void simulateProcessing() throws InterruptedException {
-        if (testMode) {
-            Thread.sleep(testProcessingDelay);
-        } else {
-            // Random delay 5-10s
-            long delay = 5000 + RANDOM.nextInt(5000);
-            Thread.sleep(delay);
+    public Payment capturePayment(String paymentId) {
+        Payment payment = getPayment(paymentId);
+        if (payment != null) {
+            payment.setCaptured(true);
+            return paymentRepository.save(payment);
         }
-    }
-
-    private boolean determineSuccess(String method) {
-        if (testMode) {
-            return testPaymentSuccess;
-        }
-        
-        double roll = RANDOM.nextDouble();
-        if ("upi".equals(method)) {
-            return roll < upiSuccessRate;
-        } else {
-            return roll < cardSuccessRate;
-        }
+        return null;
     }
 
     private String generatePaymentId() {

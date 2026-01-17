@@ -50,6 +50,9 @@ public class Payment {
     @Column(name = "error_description", columnDefinition = "TEXT")
     private String errorDescription;
 
+    @Column(columnDefinition = "BOOLEAN DEFAULT false")
+    private Boolean captured = false;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
